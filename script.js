@@ -177,6 +177,10 @@
     }
     if (last && last.active) {
       closeActiveSegment(engine, startTime);
+      // Drop a zero-length IDLE segment if the first order arrives immediately at t = 0.00s
+      if (last.type === "idle" && last.end - last.start <= EPSILON) {
+        engine.segments.pop();
+      }
     }
     engine.segments.push({ type: "order", id: order.id, start: startTime, end: startTime, order, active: true });
   }
@@ -343,6 +347,12 @@
     state.liveTimerState = "running";
     if (!state.orderRegistry.length) {
       setMessage("Simulation started with no orders yet. Stations are idle until you place an order.", "success");
+      // Show an immediate IDLE timeline segment instead of waiting for the first 40ms tick
+      Object.values(state.engines).forEach(engine => {
+        if (!engine.segments.length) {
+          engine.segments.push({ type: "idle", start: state.time, end: state.time, active: true });
+        }
+      });
     }
     Object.values(state.engines).forEach(chooseNextOrder);
     startTimer();
@@ -988,7 +998,15 @@
 
     $("bestBanner").textContent = bestWt && bestTat
       ? `Lowest Avg WT: ${ALGO_META[bestWt.k].name} (${fmt(bestWt.v)}) · Lowest Avg TAT: ${ALGO_META[bestTat.k].name} (${fmt(bestTat.v)})`
-      : "Add orders and start the simulation to compare WT & TAT across algorithms.";
+      : state.liveTimerState === "running"
+        ? (state.orderRegistry.length
+          ? "Simulation is running — waiting for orders to complete to compare WT & TAT."
+          : "Simulation is running in IDLE — place orders to compare WT & TAT across algorithms.")
+        : state.liveTimerState === "paused"
+          ? (state.orderRegistry.length
+            ? "Simulation is paused — resume to complete orders and compare WT & TAT."
+            : "Simulation is paused with no orders yet — place orders or resume to compare WT & TAT.")
+          : "Add orders and start the simulation to compare WT & TAT across algorithms.";
 
     renderChartPanel("wtChart", "waitingTime");
     renderChartPanel("tatChart", "turnaroundTime");
