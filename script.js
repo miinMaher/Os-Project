@@ -1,8 +1,18 @@
+/* ==========================================================================
+   Online Order Fulfillment Scheduler · Infinity OS Simulation Engine
+   Compares FCFS, SJF Non-Preemptive, and SJF Preemptive (SRTF) side-by-side
+   with an independent live wall-clock timer, scrollable SVG comparison graphs,
+   instant hover/tap tooltips, Gantt timelines, and zero floating-point "-0.00s".
+   ========================================================================== */
+
 (() => {
   "use strict";
 
+  // Floating-point tolerance for exact finish-time boundaries and ties
   const EPSILON = 1e-8;
   const ALGO_KEYS = ["fcfs", "sjfNp", "sjfP"];
+
+  // Display names and brand colors for each scheduling engine
   const ALGO_META = {
     fcfs:  { name: "FCFS", short: "FCFS", color: "#2563eb" },
     sjfNp: { name: "SJF Non-Preemptive", short: "SJF-NP", color: "#0f172a" },
@@ -16,19 +26,22 @@
     sjfP:  { id: "ringMid",   circ: 427, color: "#10b981", bgTint: "#dcfce7", textTint: "#166534" }
   };
 
-  // Line and dot styles for the WT & TAT comparison SVG graphs
+  // Line, dot, and micro-offset styles so overlapping series stay visible
   const CHART_SERIES_STYLE = {
     fcfs:  { color: "#2563eb", strokeWidth: 2.4, dash: "",    radius: 4.2, yOffset: -2.4 },
     sjfNp: { color: "#0f172a", strokeWidth: 3.2, dash: "",    radius: 5,   yOffset: 0 },
     sjfP:  { color: "#16a34a", strokeWidth: 2.2, dash: "5,3", radius: 3.6, yOffset: 2.4 }
   };
 
-  /** Creates a clean scheduler engine state for one algorithm. */
+  /**
+   * Creates a clean scheduler engine state object for a single algorithm mode.
+   * @param {"fcfs"|"sjfNp"|"sjfP"} mode
+   */
   function createEngine(mode) {
     return { mode, orders: [], waiting: [], current: null, segments: [] };
   }
 
-  // Centralized application state (live wall-clock timer decoupled from simulation status)
+  // Centralized application state (live wall-clock timer is decoupled from order completion)
   const state = {
     time: 0,
     elapsedWallMs: 0,
@@ -50,16 +63,34 @@
     }
   };
 
-  // Stores chart point coordinates and render signatures for responsive tooltips
+  // Cached chart geometry and render signatures for responsive tooltips and smooth live ticks
   const chartMeta = { wtChart: null, tatChart: null };
   const chartRenderCache = { wtChart: "", tatChart: "" };
   let hoveredPoint = null; // { chartId, metricKey, orderId, algoKey }
 
+  /** Shorthand DOM element lookup by ID. */
   const $ = (id) => document.getElementById(id);
-  const fmt = (v) => Number(v).toFixed(2);
-  const statusLabel = { waiting: "Waiting", preparing: "Packing", completed: "Completed" };
 
-  /** Formats elapsed milliseconds as MM:SS.cc using integer centiseconds to prevent 00:60.00 rollover. */
+  /**
+   * Formats a number to 2 decimal places while normalizing tiny values to "0.00"
+   * so floating-point precision artifacts never display as "-0.00".
+   */
+  const fmt = (v) => {
+    const num = Number(v);
+    if (!Number.isFinite(num) || Math.abs(num) < 0.005) return "0.00";
+    return num.toFixed(2);
+  };
+
+  const statusLabel = {
+    waiting: "Waiting",
+    preparing: "Packing",
+    completed: "Completed"
+  };
+
+  /**
+   * Formats elapsed wall-clock milliseconds as MM:SS.cc using integer centiseconds
+   * to prevent a transient "00:60.00" frame before rolling over to "01:00.00".
+   */
   function formatLiveTimer(ms) {
     const totalCs = Math.floor(Math.max(0, ms) / 10);
     const mins = Math.floor(totalCs / 6000);
@@ -68,12 +99,19 @@
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
   }
 
-  /** Builds a single order record inside an engine. */
+  /** Creates a single order record inside an engine. */
   function makeOrder(id, arrivalTime, preparationTime, sequence) {
     return {
-      id, arrivalTime, preparationTime, remainingTime: preparationTime,
-      startTime: null, finishTime: null, waitingTime: null, turnaroundTime: null,
-      status: "waiting", sequence
+      id,
+      arrivalTime,
+      preparationTime,
+      remainingTime: preparationTime,
+      startTime: null,
+      finishTime: null,
+      waitingTime: null,
+      turnaroundTime: null,
+      status: "waiting",
+      sequence
     };
   }
 
@@ -99,14 +137,22 @@
     return orderId;
   }
 
+  /* ------------------------------------------------------------------------
+     Scheduling Engine Core (FCFS, SJF-NP, SJF-P / SRTF)
+     ------------------------------------------------------------------------ */
+
   /** Sorts an engine's waiting queue according to its scheduling policy. */
   function sortReadyQueue(engine) {
     if (engine.mode === "fcfs") {
       engine.waiting.sort((a, b) => a.arrivalTime - b.arrivalTime || a.sequence - b.sequence);
     } else if (engine.mode === "sjfNp") {
-      engine.waiting.sort((a, b) => a.preparationTime - b.preparationTime || a.arrivalTime - b.arrivalTime || a.sequence - b.sequence);
+      engine.waiting.sort(
+        (a, b) => a.preparationTime - b.preparationTime || a.arrivalTime - b.arrivalTime || a.sequence - b.sequence
+      );
     } else {
-      engine.waiting.sort((a, b) => a.remainingTime - b.remainingTime || a.arrivalTime - b.arrivalTime || a.sequence - b.sequence);
+      engine.waiting.sort(
+        (a, b) => a.remainingTime - b.remainingTime || a.arrivalTime - b.arrivalTime || a.sequence - b.sequence
+      );
     }
   }
 
@@ -119,21 +165,28 @@
     }
   }
 
-  /** Appends or resumes a Gantt execution segment for an order. */
+  /**
+   * Appends or resumes a Gantt execution segment for an order.
+   * Closes any active preceding segment (such as an IDLE bar created after starting empty).
+   */
   function pushOrderSegment(engine, order, startTime) {
     const last = engine.segments[engine.segments.length - 1];
     if (last && last.type === "order" && last.order === order && Math.abs(last.end - startTime) < EPSILON) {
       last.active = true;
       return;
     }
+    if (last && last.active) {
+      closeActiveSegment(engine, startTime);
+    }
     engine.segments.push({ type: "order", id: order.id, start: startTime, end: startTime, order, active: true });
   }
 
-  /** Selects the next order to run (and handles preemption for SJF-P / SRTF). */
+  /** Selects the next order to run and handles preemption for SJF-P (SRTF). */
   function chooseNextOrder(engine) {
     if (engine.mode === "sjfP" && engine.current && engine.waiting.length) {
       sortReadyQueue(engine);
       const best = engine.waiting[0];
+      // Preempt only when a waiting order has strictly shorter remaining time
       if (best.remainingTime < engine.current.remainingTime - EPSILON) {
         const preempted = engine.current;
         preempted.status = "waiting";
@@ -147,6 +200,7 @@
       }
       return;
     }
+
     if (engine.current || !engine.waiting.length) return;
     sortReadyQueue(engine);
     const next = engine.waiting.shift();
@@ -156,25 +210,33 @@
     pushOrderSegment(engine, next, state.time);
   }
 
-  /** Marks an order complete and calculates Turnaround Time and Waiting Time. */
+  /**
+   * Marks an order complete and calculates Turnaround Time and Waiting Time.
+   * Clamps tiny negative floating-point remainders to exact 0.
+   */
   function finishCurrentOrder(engine, finishTime) {
     const order = engine.current;
     if (!order) return;
     order.remainingTime = 0;
     order.finishTime = finishTime;
-    order.turnaroundTime = order.finishTime - order.arrivalTime;
-    order.waitingTime = order.turnaroundTime - order.preparationTime;
+
+    const rawTat = order.finishTime - order.arrivalTime;
+    order.turnaroundTime = rawTat < EPSILON ? 0 : rawTat;
+
+    const rawWt = order.turnaroundTime - order.preparationTime;
+    order.waitingTime = rawWt < EPSILON ? 0 : rawWt;
+
     order.status = "completed";
     closeActiveSegment(engine, finishTime);
     engine.current = null;
   }
 
-  /** Returns true when every placed order has finished across all three engines. */
+  /** Returns true only when at least one order exists and all orders have finished. */
   function allDone() {
     return Object.values(state.engines).every(e => !e.current && !e.waiting.length) && state.orderRegistry.length > 0;
   }
 
-  /** Advances a single engine's active order or idle bar across dt seconds. */
+  /** Advances a single engine's active order or IDLE bar across dt seconds. */
   function advanceEngine(engine, dt, startTime, endTime) {
     if (engine.current) {
       engine.current.remainingTime = Math.max(0, engine.current.remainingTime - dt);
@@ -191,7 +253,7 @@
     }
   }
 
-  /** Advances simulation time up to targetTime, stopping exactly at order finish boundaries. */
+  /** Advances simulation time up to targetTime, snapping exactly to order finish boundaries. */
   function advanceTo(targetTime) {
     let guard = 0;
     while (state.time < targetTime - EPSILON && guard++ < 50000) {
@@ -224,23 +286,36 @@
     if (allDone()) state.status = "completed";
   }
 
-  /** Periodic tick: live timer runs continuously until Pause or Reset even after orders finish. */
+  /* ------------------------------------------------------------------------
+     Independent Live Wall-Clock Timer & Playback Controls
+     ------------------------------------------------------------------------ */
+
+  /** Periodic 40ms tick; live timer continues until Pause or Reset even after orders finish. */
   function tick(timestamp) {
-    if (state.liveTimerState !== "running") return;
-    if (state.lastFrame === null) state.lastFrame = timestamp;
-    if (state.lastWallStamp === null) state.lastWallStamp = timestamp;
+    try {
+      if (state.liveTimerState !== "running") return;
+      if (state.lastFrame === null) state.lastFrame = timestamp;
+      if (state.lastWallStamp === null) state.lastWallStamp = timestamp;
 
-    const wallDelta = Math.max(0, timestamp - state.lastWallStamp);
-    state.elapsedWallMs += wallDelta;
-    state.lastWallStamp = timestamp;
+      const wallDelta = Math.max(0, timestamp - state.lastWallStamp);
+      state.elapsedWallMs += wallDelta;
+      state.lastWallStamp = timestamp;
 
-    const elapsedSec = Math.max(0, (timestamp - state.lastFrame) / 1000);
-    state.lastFrame = timestamp;
+      const elapsedSec = Math.max(0, (timestamp - state.lastFrame) / 1000);
+      state.lastFrame = timestamp;
 
-    if (state.status === "running") {
-      advanceTo(state.time + elapsedSec * state.speed);
-      render();
-    } else {
+      if (state.status === "running") {
+        advanceTo(state.time + elapsedSec * state.speed);
+        render();
+      } else {
+        renderStatus();
+      }
+    } catch (err) {
+      console.error("Simulation tick error:", err);
+      stopTimer();
+      state.liveTimerState = "paused";
+      if (state.status === "running") state.status = "paused";
+      setMessage("An unexpected error paused the simulation. Check console for details.", "error");
       renderStatus();
     }
   }
@@ -260,16 +335,15 @@
     state.lastWallStamp = null;
   }
 
+  /** Starts the simulation even when no orders have been placed yet (runs in IDLE). */
   function startSimulation() {
     if (state.liveTimerState !== "idle") return;
-    if (!state.orderRegistry.length) {
-      setMessage("Place an order before starting.", "error");
-      render();
-      return;
-    }
     state.hasStarted = true;
     state.status = "running";
     state.liveTimerState = "running";
+    if (!state.orderRegistry.length) {
+      setMessage("Simulation started with no orders yet. Stations are idle until you place an order.", "success");
+    }
     Object.values(state.engines).forEach(chooseNextOrder);
     startTimer();
     render();
@@ -302,24 +376,40 @@
     state.sequence = 0;
     state.hasStarted = false;
     state.orderRegistry = [];
-    state.engines = { fcfs: createEngine("fcfs"), sjfNp: createEngine("sjfNp"), sjfP: createEngine("sjfP") };
+    state.engines = {
+      fcfs: createEngine("fcfs"),
+      sjfNp: createEngine("sjfNp"),
+      sjfP: createEngine("sjfP")
+    };
     chartMeta.wtChart = null;
     chartMeta.tatChart = null;
     chartRenderCache.wtChart = "";
     chartRenderCache.tatChart = "";
-    $("prepTime").value = "";
+    const input = $("prepTime");
+    if (input) input.value = "";
     setMessage("Simulation reset. Order ID serialization starts fresh at #001.", "success");
     render();
   }
 
+  /* ------------------------------------------------------------------------
+     Helpers & Metrics Aggregation
+     ------------------------------------------------------------------------ */
+
   function setMessage(msg, type = "") {
     const el = $("formMessage");
+    if (!el) return;
     el.textContent = msg;
     el.className = `form-msg ${type}`;
   }
 
   function escapeHtml(v) {
-    return String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    return String(v).replace(/[&<>"']/g, c => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    })[c]);
   }
 
   function getAverages(engine) {
@@ -332,6 +422,10 @@
     };
   }
 
+  /* ------------------------------------------------------------------------
+     Rendering Functions
+     ------------------------------------------------------------------------ */
+
   /** Renders simulation status pill, independent live clock, and control button states. */
   function renderStatus() {
     const label = state.status[0].toUpperCase() + state.status.slice(1);
@@ -340,6 +434,7 @@
 
     const timerRunning = state.liveTimerState === "running";
     const timerPaused = state.liveTimerState === "paused";
+    const waitingForFirstOrder = !state.orderRegistry.length;
 
     $("clockValue").textContent = formatLiveTimer(state.elapsedWallMs);
     $("timerStateTag").textContent = `LIVE TIMER (${state.liveTimerState.toUpperCase()})`;
@@ -347,17 +442,26 @@
     $("timerFootStatus").textContent =
       timerRunning && state.status === "completed" ? "Timer Running · Orders Done" :
       timerPaused && state.status === "completed" ? "Timer Paused · Orders Done" :
+      timerRunning && waitingForFirstOrder ? "Running · Waiting for Orders" :
+      timerPaused && waitingForFirstOrder ? "Paused · No Orders Yet" :
       timerRunning ? "Execution Active" :
       timerPaused ? "Execution Paused" :
       "Execution Idle";
-    $("timerSpeedBadge").textContent = `${state.speed}× Normal`;
+    // Match the badge text to the selected #speedSelect option label
+    const speedSelect = $("speedSelect");
+    const selectedOption = speedSelect && speedSelect.selectedIndex >= 0
+      ? speedSelect.options[speedSelect.selectedIndex]
+      : null;
+    $("timerSpeedBadge").textContent = selectedOption
+      ? selectedOption.textContent.trim()
+      : `${state.speed}×`;
 
     $("startBtn").disabled = timerRunning || timerPaused;
     $("pauseBtn").disabled = !timerRunning;
     $("resumeBtn").disabled = !timerPaused;
   }
 
-  /** Renders the Performance (WT) concentric rings, center winner badge, and ranked leaderboard. */
+  /** Renders Performance (WT) concentric rings, winner badge, and ranked comparison leaderboard. */
   function renderRing(avgs) {
     const setRingState = (cfg, pct, mode) => {
       const el = $(cfg.id);
@@ -404,7 +508,7 @@
     }
 
     const maxWt = Math.max(1, ...valid.map(v => v.avgWt));
-    const scoreOf = (avgWt) => avgWt === null ? 0 : Math.max(0.12, 1 - avgWt / (maxWt * 1.25));
+    const scoreOf = (avgWt) => (avgWt === null ? 0 : Math.max(0.12, 1 - avgWt / (maxWt * 1.25)));
 
     // Rank completed algorithms from lowest (best) average waiting time to highest
     const ranked = ALGO_KEYS.map(k => ({
@@ -423,7 +527,7 @@
     const isTie = winners.length > 1;
     const winnerKeys = new Set(winners.map(w => w.key));
 
-    // Assign standard competition ranks (e.g., #1, #1, #3 for ties)
+    // Standard competition ranking (e.g., #1, #1, #3 for ties)
     let currentRank = 1;
     ranked.forEach((item, idx) => {
       if (item.avgWt === null) {
@@ -466,7 +570,7 @@
     }
     centerWinner.className = "ring-winner-tag";
 
-    // Ranked comparison leaderboard
+    // Ranked comparison leaderboard rows
     legend.innerHTML = ranked.map(item => {
       const cfg = RING_CONFIG[item.key];
       const isWin = winnerKeys.has(item.key);
@@ -492,7 +596,7 @@
     }).join("");
   }
 
-  /** Builds a horizontally scrollable line chart with a pinned Y-axis and metadata for tooltips. */
+  /** Builds a horizontally scrollable SVG line chart with a pinned Y-axis and tooltip metadata. */
   function buildLineChartSVG(metricKey, containerId, container) {
     const labels = state.orderRegistry.map(o => o.id);
     const series = ALGO_KEYS.map(key => {
@@ -510,9 +614,12 @@
       return { html: '<div class="empty-box">Waiting for completed orders...</div>', sig: "empty" };
     }
 
-    const H = 240, padT = 20, padB = 34;
+    const H = 240;
+    const padT = 20;
+    const padB = 34;
     const yAxisW = 48;
-    const padL = 22, padR = 26;
+    const padL = 22;
+    const padR = 26;
     const plotH = H - padT - padB;
     const availableW = Math.max(320, Math.floor((container.clientWidth || 640) - yAxisW));
     const step = 54; // Minimum horizontal spacing per order prevents shrinking
@@ -521,11 +628,11 @@
     const plotW = W - padL - padR;
     const maxVal = Math.max(1, ...allVals) * 1.15;
 
-    const xOf = (i) => labels.length <= 1 ? padL + plotW / 2 : padL + (i / (labels.length - 1)) * plotW;
+    const xOf = (i) => (labels.length <= 1 ? padL + plotW / 2 : padL + (i / (labels.length - 1)) * plotW);
     const yOf = (v, off = 0) => padT + plotH - (v / maxVal) * plotH + off;
     const fmtTick = (v) => (v >= 10 || Math.abs(v - Math.round(v)) < 0.05 ? v.toFixed(0) : v.toFixed(1));
 
-    // Cache signature avoids unnecessary DOM churn on ticks where values haven't changed
+    // Render signature skips unnecessary DOM rebuilds when no plotted values or width changed
     const sig = `${W}|${labels.join(",")}|` + series
       .map(s => s.points.map(p => (p.val === null ? "" : p.val.toFixed(3))).join(","))
       .join(";");
@@ -545,20 +652,26 @@
       `<text data-order-label="${escapeHtml(id)}" x="${xOf(i)}" y="${H - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#334155">${escapeHtml(id)}</text>`
     ).join("");
 
-    // Collect interactive point records for nearest-point hover detection
+    // Collect interactive point coordinates for nearest-point hover/tap detection
     const interactivePoints = [];
     const valuesByOrder = {};
-    labels.forEach(id => { valuesByOrder[id] = {}; });
+    labels.forEach(id => {
+      valuesByOrder[id] = {};
+    });
 
     const lines = series.map(s => {
       const valid = s.points.filter(p => p.val !== null);
       if (!valid.length) return "";
       const pts = valid.map(p => {
-        const overlap = series.filter(o => o.points[p.idx] && o.points[p.idx].val !== null && Math.abs(o.points[p.idx].val - p.val) < 0.01).length > 1;
+        const overlap = series.filter(
+          o => o.points[p.idx] && o.points[p.idx].val !== null && Math.abs(o.points[p.idx].val - p.val) < 0.01
+        ).length > 1;
         return `${xOf(p.idx)},${yOf(p.val, overlap ? s.yOffset : 0)}`;
       }).join(" ");
       const dots = valid.map(p => {
-        const overlap = series.filter(o => o.points[p.idx] && o.points[p.idx].val !== null && Math.abs(o.points[p.idx].val - p.val) < 0.01).length > 1;
+        const overlap = series.filter(
+          o => o.points[p.idx] && o.points[p.idx].val !== null && Math.abs(o.points[p.idx].val - p.val) < 0.01
+        ).length > 1;
         const cx = xOf(p.idx);
         const cy = yOf(p.val, overlap ? s.yOffset : 0);
         valuesByOrder[p.id][s.key] = p.val;
@@ -582,7 +695,10 @@
     const plotSvg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="width:${W}px;height:${H}px" xmlns="http://www.w3.org/2000/svg">${grid}<line x1="0" y1="${H - padB}" x2="${W}" y2="${H - padB}" stroke="#94a3b8"/><line class="chart-guide" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="3,3" visibility="hidden"/><circle class="chart-halo" cx="0" cy="0" r="10" fill="#2563eb" fill-opacity="0.18" stroke="#2563eb" stroke-width="1.5" visibility="hidden"/>${xLabels}${lines}</svg>`;
 
     chartMeta[containerId] = {
-      W, H, padT, padB,
+      W,
+      H,
+      padT,
+      padB,
       metricKey,
       metricShort: metricKey === "waitingTime" ? "WT" : "TAT",
       metricFull: metricKey === "waitingTime" ? "Waiting Time" : "Turnaround Time",
@@ -596,7 +712,7 @@
     };
   }
 
-  /** Renders a chart container only when its data or width changes, preserving scroll position. */
+  /** Renders a chart container only when its data or width changes, preserving horizontal scroll. */
   function renderChartPanel(containerId, metricKey) {
     const container = $(containerId);
     const { html, sig } = buildLineChartSVG(metricKey, containerId, container);
@@ -616,7 +732,7 @@
       nextScroller.scrollLeft = wasAtRight ? nextScroller.scrollWidth : prevScrollLeft;
     }
 
-    // Re-sync active hover highlight if the hovered chart refreshed mid-hover
+    // Re-sync active hover highlight if the hovered chart updated mid-hover
     if (hoveredPoint && hoveredPoint.chartId === containerId) {
       const meta = chartMeta[containerId];
       const match = meta && meta.points.find(p => p.orderId === hoveredPoint.orderId && p.algoKey === hoveredPoint.algoKey);
@@ -629,6 +745,10 @@
       }
     }
   }
+
+  /* ------------------------------------------------------------------------
+     Interactive Chart Tooltips
+     ------------------------------------------------------------------------ */
 
   /** Highlights the hovered dot, vertical guide line, halo, and X-axis Order ID label. */
   function applyChartHighlight(chartId, point) {
@@ -690,7 +810,7 @@
     });
   }
 
-  /** Populates the floating tooltip HTML with the exact WT or TAT value and sibling algorithm values. */
+  /** Populates the floating tooltip with exact WT or TAT and sibling algorithm values. */
   function renderTooltipContent(meta, point) {
     const tip = $("chartTooltip");
     const orderVals = meta.valuesByOrder[point.orderId] || {};
@@ -727,7 +847,7 @@
     tip.classList.add("visible");
   }
 
-  /** Positions the floating tooltip near a chart point without overflowing viewport edges. */
+  /** Positions the floating tooltip near a chart point while clamping within the viewport. */
   function positionTooltipAtPoint(chartId, point) {
     const container = $(chartId);
     const tip = $("chartTooltip");
@@ -813,7 +933,6 @@
         return;
       }
 
-      // Clear highlight on the other chart if pointer moved between WT and TAT graphs
       if (hoveredPoint && hoveredPoint.chartId !== chartId) {
         clearChartHighlight(hoveredPoint.chartId);
       }
@@ -840,7 +959,11 @@
     }, true);
   }
 
-  /** Renders WT/TAT comparison graphs, Performance (WT) ring, best badges, and table summary cards. */
+  /* ------------------------------------------------------------------------
+     Comparison, Stations, Gantt Timelines & Results Table
+     ------------------------------------------------------------------------ */
+
+  /** Renders WT/TAT comparison graphs, Performance (WT) ring, best badges, and KPI summary cards. */
   function renderComparison() {
     const avgs = {
       fcfs: getAverages(state.engines.fcfs),
@@ -904,7 +1027,8 @@
   /** Renders an execution Gantt timeline while preserving horizontal scroll position. */
   function renderGantt(key, chartId, axisId) {
     const eng = state.engines[key];
-    const chart = $(chartId), axis = $(axisId);
+    const chart = $(chartId);
+    const axis = $(axisId);
     if (!eng.segments.length) {
       chart.innerHTML = '<div class="empty-box">Waiting for simulation to start.</div>';
       axis.innerHTML = "";
@@ -947,6 +1071,7 @@
       </tr>`).join("");
   }
 
+  /** Master render pass updating every dashboard section. */
   function render() {
     renderStatus();
     renderComparison();
@@ -957,68 +1082,90 @@
     renderTable();
   }
 
-  // Place new order form handler
-  $("orderForm").addEventListener("submit", e => {
-    e.preventDefault();
-    const input = $("prepTime");
-    const burst = Number(input.value);
-    if (!Number.isFinite(burst) || burst <= 0) {
-      setMessage("Enter a valid packing time greater than zero.", "error");
-      input.focus();
-      return;
+  /* ------------------------------------------------------------------------
+     Initialization & Event Listeners
+     ------------------------------------------------------------------------ */
+
+  function init() {
+    try {
+      // Place new order form handler
+      $("orderForm").addEventListener("submit", e => {
+        e.preventDefault();
+        try {
+          const input = $("prepTime");
+          const burst = Number(input.value);
+          if (!Number.isFinite(burst) || burst <= 0) {
+            setMessage("Enter a valid packing time greater than zero.", "error");
+            input.focus();
+            return;
+          }
+          const id = addOrderToAll(burst, null, state.time);
+          setMessage(`${id} placed across FCFS, SJF-NP, and SJF-P at t = ${fmt(state.time)}s.`, "success");
+          input.value = "";
+          if (state.liveTimerState === "running") {
+            if (state.status === "completed") {
+              state.status = "running";
+              state.lastFrame = performance.now();
+            }
+            Object.values(state.engines).forEach(chooseNextOrder);
+          } else if (state.liveTimerState === "paused" && state.status === "completed") {
+            state.status = "paused";
+          }
+          render();
+        } catch (err) {
+          console.error("Failed to place order:", err);
+          setMessage("Could not place order due to an unexpected error.", "error");
+        }
+      });
+
+      // Algorithm table tab switching
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.activeTab = btn.dataset.algo;
+          renderTable();
+        });
+      });
+
+      // Playback control listeners
+      $("startBtn").addEventListener("click", startSimulation);
+      $("pauseBtn").addEventListener("click", pauseSimulation);
+      $("resumeBtn").addEventListener("click", resumeSimulation);
+      $("resetBtn").addEventListener("click", resetSimulation);
+      $("speedSelect").addEventListener("change", e => {
+        const parsedSpeed = Number(e.target.value);
+        if (Number.isFinite(parsedSpeed) && parsedSpeed > 0) {
+          state.speed = parsedSpeed;
+        }
+        renderStatus();
+      });
+
+      // Interactive hover/tap tooltips for both comparison graphs
+      bindChartTooltip("wtChart");
+      bindChartTooltip("tatChart");
+
+      // Re-layout comparison charts smoothly on resize and clear stale tooltips on scroll
+      let resizeRaf = null;
+      window.addEventListener("resize", () => {
+        hideChartTooltip();
+        if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = null;
+          renderComparison();
+        });
+      });
+
+      window.addEventListener("scroll", () => {
+        if (hoveredPoint) hideChartTooltip();
+      }, { passive: true });
+
+      render();
+    } catch (err) {
+      console.error("Initialization error:", err);
+      setMessage("Failed to initialize the scheduler. Verify index.html, style.css, and script.js are loaded.", "error");
     }
-    const id = addOrderToAll(burst, null, state.time);
-    setMessage(`${id} placed across FCFS, SJF-NP, and SJF-P at t = ${fmt(state.time)}s.`, "success");
-    input.value = "";
-    if (state.liveTimerState === "running") {
-      if (state.status === "completed") {
-        state.status = "running";
-        state.lastFrame = performance.now();
-      }
-      Object.values(state.engines).forEach(chooseNextOrder);
-    } else if (state.liveTimerState === "paused" && state.status === "completed") {
-      state.status = "paused";
-    }
-    render();
-  });
+  }
 
-  // Algorithm table tab switching
-  document.querySelectorAll(".tab-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      state.activeTab = btn.dataset.algo;
-      renderTable();
-    });
-  });
-
-  // Playback control listeners
-  $("startBtn").addEventListener("click", startSimulation);
-  $("pauseBtn").addEventListener("click", pauseSimulation);
-  $("resumeBtn").addEventListener("click", resumeSimulation);
-  $("resetBtn").addEventListener("click", resetSimulation);
-  $("speedSelect").addEventListener("change", e => {
-    state.speed = Number(e.target.value);
-    renderStatus();
-  });
-
-  // Interactive hover/tap tooltips for both comparison graphs
-  bindChartTooltip("wtChart");
-  bindChartTooltip("tatChart");
-
-  // Re-layout comparison charts smoothly on window resize and clear stale tooltips on scroll
-  let resizeRaf = null;
-  window.addEventListener("resize", () => {
-    hideChartTooltip();
-    if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
-    resizeRaf = requestAnimationFrame(() => {
-      resizeRaf = null;
-      renderComparison();
-    });
-  });
-  window.addEventListener("scroll", () => {
-    if (hoveredPoint) hideChartTooltip();
-  }, { passive: true });
-
-  render();
+  init();
 })();
