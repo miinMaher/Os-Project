@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e40af">
+  <title>Online Order Fulfillment Scheduler · OS DEVOPS</title>
+  <!-- Inline SVG favicon matching the OS DEVOPS squircle logo mark -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%230b192c'/%3E%3Cstop offset='52%25' stop-color='%231e3a8a'/%3E%3Cstop offset='100%25' stop-color='%232563eb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='2' y='2' width='60' height='60' rx='12' fill='url(%23g)' stroke='rgba(255,255,255,0.18)' stroke-width='2'/%3E%3Cpath d='M16 32c0-5.8 4.4-10.2 9.8-10.2 4.1 0 7.1 2.7 9.7 6.8l3 4.8c2.6 4.1 5.6 6.8 9.7 6.8 5.4 0 9.8-4.4 9.8-10.2s-4.4-10.2-9.8-10.2c-4.1 0-7.1 2.7-9.7 6.8l-3 4.8c-2.6 4.1-5.6 6.8-9.7 6.8-5.4 0-9.8-4.4-9.8-10.2z' fill='none' stroke='%23ffffff' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='27' y='27' width='10' height='10' rx='2.5' fill='%230b192c' stroke='%2360a5fa' stroke-width='1.8'/%3E%3Ccircle cx='49.5' cy='25.5' r='3.1' fill='%2310b981'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="layout">
+    <!-- Main Single-Page Shell -->
+    <div class="main-shell">
+      <header class="page-header">
+        <div class="header-brand-lockup">
+          <div class="team-brand">
+            <div class="os-logo-badge" aria-label="OS DEVOPS Team Logo">
+              <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img">
+                <title>infinity OS</title>
+                <defs>
+                  <linearGradient id="osDevopsGradMain" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#0b192c"/>
+                    <stop offset="52%" stop-color="#1e3a8a"/>
+                    <stop offset="100%" stop-color="#2563eb"/>
+                  </linearGradient>
+                </defs>
+                <rect x="1.5" y="1.5" width="61" height="61" rx="12" fill="url(#osDevopsGradMain)" stroke="rgba(255,255,255,0.18)" stroke-width="1.5"/>
+                <!-- CPU pins -->
+                <g stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" opacity="0.9">
+                  <line x1="29" y1="22.5" x2="29" y2="25.5"/>
+                  <line x1="35" y1="22.5" x2="35" y2="25.5"/>
+                  <line x1="29" y1="38.5" x2="29" y2="41.5"/>
+                  <line x1="35" y1="38.5" x2="35" y2="41.5"/>
+                  <line x1="22.5" y1="29" x2="25.5" y2="29"/>
+                  <line x1="22.5" y1="35" x2="25.5" y2="35"/>
+                  <line x1="38.5" y1="29" x2="41.5" y2="29"/>
+                  <line x1="38.5" y1="35" x2="41.5" y2="35"/>
+                </g>
+                <!-- Stylized DevOps infinity loop -->
+                <path d="M13 32c0-5.8 4.4-10.2 9.8-10.2 4.2 0 7.2 2.7 9.8 6.8l2.8 4.8c2.6 4.1 5.6 6.8 9.8 6.8 5.4 0 9.8-4.4 9.8-10.2s-4.4-10.2-9.8-10.2c-4.2 0-7.2 2.7-9.8 6.8l-2.8 4.8c-2.6 4.1-5.6 6.8-9.8 6.8-5.4 0-9.8-4.4-9.8-10.2z" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Centered OS CPU chip core -->
+                <rect x="26.5" y="26.5" width="11" height="11" rx="2.8" fill="#0b192c" stroke="#60a5fa" stroke-width="1.6"/>
+                <rect x="29.5" y="29.5" width="5" height="5" rx="1.2" fill="#2563eb"/>
+                <!-- Live emerald node dot -->
+                <circle cx="48.5" cy="24.5" r="3" fill="#10b981" stroke="#0b192c" stroke-width="1"/>
+              </svg>
+            </div>
+            <div class="team-wordmark">
+              <div class="team-name"><span class="word-os">infinity</span> <span class="word-devops">OS</span></div>
+            </div>
+          </div>
+          <div class="header-divider" aria-hidden="true"></div>
+          <div class="header-heading">
+            <h1>Online Order Fulfillment Scheduler</h1>
+            <p class="subtitle">E-Commerce Dispatch CPU Scheduling Simulator · Comparing FCFS, SJF Non-Preemptive, SJF Preemptive (SRTF)</p>
+          </div>
+        </div>
+        <div class="header-pill">
+          <span id="statusDot" class="status-dot"></span>
+          <span id="simulationStatus">Idle</span>
+        </div>
+      </header>
+
+      <!-- Pair 1: Control Center + Independent Live Timer Card -->
+      <section id="sec-controls" class="top-grid">
+        <div class="card control-card">
+          <div class="control-row">
+            <div class="btn-group">
+              <button id="startBtn" class="btn btn-primary" type="button">▶ Start Simulation</button>
+              <button id="pauseBtn" class="btn btn-soft" type="button" disabled>Ⅱ Pause</button>
+              <button id="resumeBtn" class="btn btn-soft" type="button" disabled>▶ Resume</button>
+              <button id="resetBtn" class="btn btn-outline" type="button">↻ Reset</button>
+            </div>
+            <select id="speedSelect" class="speed-select" aria-label="Simulation speed">
+              <option value="0.5">0.5× Slow</option>
+              <option value="1" selected>1× Normal</option>
+              <option value="2">2× Fast</option>
+              <option value="4">4× Very fast</option>
+              <option value="8">8×</option>
+            </select>
+          </div>
+
+          <form id="orderForm" class="order-row">
+            <span class="order-label">Incoming E-Commerce Order</span>
+            <label class="sr-only" for="prepTime">Packing time</label>
+            <div class="input-unit">
+              <input id="prepTime" type="number" min="0.1" step="0.1" placeholder="Packing time: 5.0" required>
+              <span>sec</span>
+            </div>
+            <button id="placeOrderBtn" class="btn btn-primary" type="submit">Place Order</button>
+          </form>
+
+          <div class="sub-row">
+            <p id="formMessage" class="form-msg" aria-live="polite">Order IDs serialize automatically (#001, #002, ...) until Reset.</p>
+          </div>
+        </div>
+
+        <div class="card timer-card">
+          <svg class="timer-watermark" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M13 32c0-5.8 4.4-10.2 9.8-10.2 4.2 0 7.2 2.7 9.8 6.8l2.8 4.8c2.6 4.1 5.6 6.8 9.8 6.8 5.4 0 9.8-4.4 9.8-10.2s-4.4-10.2-9.8-10.2c-4.2 0-7.2 2.7-9.8 6.8l-2.8 4.8c-2.6 4.1-5.6 6.8-9.8 6.8-5.4 0-9.8-4.4-9.8-10.2z" fill="none" stroke="#0f2544" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="26.5" y="26.5" width="11" height="11" rx="2.8" fill="none" stroke="#0f2544" stroke-width="2"/>
+          </svg>
+          <div class="timer-top">
+            <span id="timerStateTag" class="timer-tag">LIVE TIMER (IDLE)</span>
+            <span id="timerDot" class="live-dot"></span>
+          </div>
+          <div class="timer-body">
+            <span class="timer-sub">LIVE ELAPSED TIME:</span>
+            <div id="clockValue" class="timer-value">00:00.00</div>
+          </div>
+          <div class="timer-foot">
+            <span id="timerFootStatus">Execution Idle</span>
+            <span id="timerSpeedBadge">1× Normal</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pair 2: Performance (WT) Ring + Active Fulfillment Stations -->
+      <section id="sec-perf-stations" class="two-col-grid">
+        <div class="card perf-card">
+          <div class="card-head">
+            <h2>Performance (WT)</h2>
+            <div class="perf-head-meta">
+              <span id="perfBestBadge" class="best-pill hidden"></span>
+              <span id="perfCaption" class="muted-sm">Lowest Avg WT wins</span>
+            </div>
+          </div>
+          <div class="perf-layout">
+            <div class="ring-wrap">
+              <svg class="ring-svg" viewBox="0 0 220 220" aria-label="Performance ring chart">
+                <circle cx="110" cy="110" r="88" fill="none" stroke="#eef2ff" stroke-width="14"></circle>
+                <circle id="ringOuter" cx="110" cy="110" r="88" fill="none" stroke="#f59e0b" stroke-width="14" stroke-linecap="round" stroke-dasharray="553" stroke-dashoffset="553" transform="rotate(-90 110 110)"></circle>
+                <circle cx="110" cy="110" r="68" fill="none" stroke="#ecfdf5" stroke-width="14"></circle>
+                <circle id="ringMid" cx="110" cy="110" r="68" fill="none" stroke="#10b981" stroke-width="14" stroke-linecap="round" stroke-dasharray="427" stroke-dashoffset="427" transform="rotate(-90 110 110)"></circle>
+                <circle cx="110" cy="110" r="48" fill="none" stroke="#eff6ff" stroke-width="14"></circle>
+                <circle id="ringInner" cx="110" cy="110" r="48" fill="none" stroke="#1d4ed8" stroke-width="14" stroke-linecap="round" stroke-dasharray="302" stroke-dashoffset="302" transform="rotate(-90 110 110)"></circle>
+              </svg>
+              <div class="ring-center">
+                <strong id="perfPercent">—</strong>
+                <span id="perfSub">No data</span>
+                <span id="perfWinner" class="ring-winner-tag hidden"></span>
+              </div>
+            </div>
+            <div id="ringLegend" class="ring-legend"></div>
+          </div>
+        </div>
+
+        <div id="sec-stations" class="card">
+          <div class="card-head">
+            <h2>Active Fulfillment Stations</h2>
+            <span class="muted-sm">Live Queue &amp; Remaining Time</span>
+          </div>
+          <div id="executionContent" class="stations-grid"></div>
+        </div>
+      </section>
+
+      <!-- Pair 3: Waiting Time (WT) Graph + Turnaround Time (TAT) Graph Side-by-Side -->
+      <section id="sec-comparison" class="card comparison-card">
+        <div class="card-head">
+          <h2>Fulfillment Comparison Graph (WT &amp; TAT)</h2>
+          <span id="bestBadge" class="best-pill hidden"></span>
+        </div>
+        <p id="bestBanner" class="best-line">Add orders and start the simulation to compare WT &amp; TAT across algorithms.</p>
+        <div class="dual-svg-grid">
+          <div class="chart-panel">
+            <div class="chart-panel-head">Waiting Time (WT) per Order</div>
+            <div id="wtChart" class="chart-host"><div class="empty-box">Waiting for completed orders...</div></div>
+          </div>
+          <div class="chart-panel">
+            <div class="chart-panel-head">Turnaround Time (TAT) per Order</div>
+            <div id="tatChart" class="chart-host"><div class="empty-box">Waiting for completed orders...</div></div>
+          </div>
+        </div>
+        <div class="chart-legend">
+          <span><i style="background:#2563eb"></i> FCFS</span>
+          <span><i style="background:#0f172a"></i> SJF Non-Preemptive</span>
+          <span><i style="background:#16a34a"></i> SJF Preemptive (SRTF)</span>
+        </div>
+      </section>
+
+      <!-- Pair 4: Execution Timelines (Gantt) + Live Fulfillment Queue & Results Table -->
+      <section id="sec-timelines-tables" class="two-col-grid bottom-pair">
+        <div id="sec-timelines" class="card">
+          <div class="card-head">
+            <h2>Execution Timelines</h2>
+            <div class="legend-inline">
+              <span><i class="swatch-navy"></i> Order</span>
+              <span><i class="swatch-idle"></i> Idle</span>
+            </div>
+          </div>
+          <div class="timelines-stack">
+            <div class="timeline-row">
+              <div class="timeline-title">FCFS Timeline</div>
+              <div id="ganttFcfs" class="gantt-track"><div class="empty-box">Waiting for simulation to start.</div></div>
+              <div id="axisFcfs" class="gantt-axis"></div>
+            </div>
+            <div class="timeline-row">
+              <div class="timeline-title">SJF Non-Preemptive Timeline</div>
+              <div id="ganttSjfNp" class="gantt-track"><div class="empty-box">Waiting for simulation to start.</div></div>
+              <div id="axisSjfNp" class="gantt-axis"></div>
+            </div>
+            <div class="timeline-row">
+              <div class="timeline-title">SJF Preemptive (SRTF) Timeline</div>
+              <div id="ganttSjfP" class="gantt-track"><div class="empty-box">Waiting for simulation to start.</div></div>
+              <div id="axisSjfP" class="gantt-axis"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="sec-tables" class="card">
+          <div class="card-head">
+            <h2>Live Fulfillment Queue &amp; Results</h2>
+            <div class="tab-strip" role="tablist">
+              <button class="tab-btn active" data-algo="fcfs" type="button">FCFS</button>
+              <button class="tab-btn" data-algo="sjfNp" type="button">SJF Non-Preemptive</button>
+              <button class="tab-btn" data-algo="sjfP" type="button">SJF Preemptive</button>
+            </div>
+          </div>
+
+          <div id="summaryCards" class="summary-strip"></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Order ID</th>
+                  <th>Checkout Time</th>
+                  <th>Prep/Packing Time</th>
+                  <th>Start</th>
+                  <th>Finish</th>
+                  <th>Waiting Time</th>
+                  <th>Turnaround Time</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="ordersBody">
+                <tr><td colspan="8" class="table-empty">No orders yet. Place an order to get started.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Branded Team Footer -->
+      <footer class="team-footer">
+        <div class="footer-brand">
+          <div class="os-logo-badge sm" aria-hidden="true">
+            <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="osDevopsGradSm" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#0b192c"/>
+                  <stop offset="52%" stop-color="#1e3a8a"/>
+                  <stop offset="100%" stop-color="#2563eb"/>
+                </linearGradient>
+              </defs>
+              <rect x="1.5" y="1.5" width="61" height="61" rx="12" fill="url(#osDevopsGradSm)" stroke="rgba(255,255,255,0.18)" stroke-width="2"/>
+              <path d="M13 32c0-5.8 4.4-10.2 9.8-10.2 4.2 0 7.2 2.7 9.8 6.8l2.8 4.8c2.6 4.1 5.6 6.8 9.8 6.8 5.4 0 9.8-4.4 9.8-10.2s-4.4-10.2-9.8-10.2c-4.2 0-7.2 2.7-9.8 6.8l-2.8 4.8c-2.6 4.1-5.6 6.8-9.8 6.8-5.4 0-9.8-4.4-9.8-10.2z" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="26.5" y="26.5" width="11" height="11" rx="2.8" fill="#0b192c" stroke="#60a5fa" stroke-width="1.8"/>
+              <circle cx="48.5" cy="24.5" r="3.2" fill="#10b981"/>
+            </svg>
+          </div>
+          <span>Designed &amp; Built by <strong>OS DEVOPS</strong> Team</span>
+        </div>
+        <div class="footer-meta">
+          <span>CPU Scheduling Simulator · FCFS · SJF-NP · SJF-P (SRTF)</span>
+          <span class="version-pill">v1.0</span>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Floating hover tooltip for WT and TAT comparison charts -->
+  <div id="chartTooltip" class="chart-tooltip" role="tooltip" aria-hidden="true"></div>
+  <script src="script.js"></script>
+</body>
+</html>
