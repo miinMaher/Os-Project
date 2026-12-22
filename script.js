@@ -1,8 +1,9 @@
 /* ==========================================================================
    Online Order Fulfillment Scheduler · Infinity OS Simulation Engine
    Compares FCFS, SJF Non-Preemptive, and SJF Preemptive (SRTF) side-by-side
-   with an independent live wall-clock timer, scrollable SVG comparison graphs,
-   instant hover/tap tooltips, Gantt timelines, and zero floating-point "-0.00s".
+   with a synced simulation timer, scrollable SVG comparison graphs,
+   hover/tap tooltips, click-to-jump table navigation, Gantt timelines,
+   and floating-point clamping to eliminate "-0.00s".
    ========================================================================== */
 
 (() => {
@@ -63,10 +64,12 @@
     }
   };
 
-  // Cached chart geometry and render signatures for responsive tooltips and smooth live ticks
+  // Cached chart geometry, render signatures, hover state, and table jump-highlight state
   const chartMeta = { wtChart: null, tatChart: null };
   const chartRenderCache = { wtChart: "", tatChart: "" };
-  let hoveredPoint = null; // { chartId, metricKey, orderId, algoKey }
+  let hoveredPoint = null;     // { chartId, metricKey, orderId, algoKey }
+  let highlightedOrder = null; // { algoKey, orderId, metricKey, expiresAt }
+  let highlightTimer = null;
 
   /** Shorthand DOM element lookup by ID. */
   const $ = (id) => document.getElementById(id);
@@ -398,6 +401,7 @@
   function resetSimulation() {
     stopTimer();
     hideChartTooltip();
+    clearOrderHighlight();
     state.time = 0;
     state.elapsedWallMs = 0;
     state.liveTimerState = "idle";
@@ -451,6 +455,11 @@
       count: done.length
     };
   }
+
+  /* ------------------------------------------------------------------------
+     Status, Performance Rings & Comparison Charts
+     ------------------------------------------------------------------------ */
+
   /** Renders simulation status pill, synced simulation clock, and control button states. */
   function renderStatus() {
     const label = state.status[0].toUpperCase() + state.status.slice(1);
@@ -473,6 +482,7 @@
       timerRunning ? "Execution Active" :
       timerPaused ? "Execution Paused" :
       "Execution Idle";
+
     // Match speed badge to #speedSelect and show real wall-clock time whenever speed has diverged from 1×
     const speedSelect = $("speedSelect");
     const selectedOption = speedSelect && speedSelect.selectedIndex >= 0
@@ -682,7 +692,7 @@
       `<text data-order-label="${escapeHtml(id)}" x="${xOf(i)}" y="${H - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#334155">${escapeHtml(id)}</text>`
     ).join("");
 
-    // Collect interactive point coordinates for nearest-point hover/tap detection
+    // Collect interactive point coordinates for nearest-point hover/tap/click detection
     const interactivePoints = [];
     const valuesByOrder = {};
     labels.forEach(id => {
@@ -777,7 +787,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     Interactive Chart Tooltips
+     Interactive Chart Tooltips & Click-to-Jump Navigation
      ------------------------------------------------------------------------ */
 
   /** Highlights the hovered dot, vertical guide line, halo, and X-axis Order ID label. */
@@ -816,13 +826,14 @@
     });
   }
 
-  /** Clears visual highlight elements from a chart SVG. */
+  /** Clears visual highlight elements and restores the default cursor on a chart SVG. */
   function clearChartHighlight(chartId) {
     const container = $(chartId);
     if (!container) return;
     const svg = container.querySelector(".svg-box svg");
     if (!svg) return;
 
+    svg.style.cursor = "crosshair";
     const guide = svg.querySelector(".chart-guide");
     const halo = svg.querySelector(".chart-halo");
     if (guide) guide.setAttribute("visibility", "hidden");
@@ -840,7 +851,7 @@
     });
   }
 
-  /** Populates the floating tooltip with exact WT or TAT and sibling algorithm values. */
+  /** Populates the floating tooltip with exact WT or TAT, sibling values, and a click hint. */
   function renderTooltipContent(meta, point) {
     const tip = $("chartTooltip");
     const orderVals = meta.valuesByOrder[point.orderId] || {};
@@ -872,6 +883,7 @@
         <span class="chart-tooltip-val">${fmt(point.val)}s</span>
       </div>
       <div class="chart-tooltip-others">${otherRows}</div>
+      <div class="chart-tooltip-hint">Click to view in ${escapeHtml(point.algoShort)} table</div>
     `;
     tip.setAttribute("aria-hidden", "false");
     tip.classList.add("visible");
@@ -923,18 +935,16 @@
     }
   }
 
-  /** Attaches delegated pointer hover/tap listeners to a chart container. */
+  /** Attaches delegated pointer hover/tap and click-to-jump listeners to a chart container. */
   function bindChartTooltip(chartId) {
     const container = $(chartId);
     if (!container) return;
 
-    const handlePointer = (e) => {
+    /** Finds the nearest plotted order point to a pointer or click event inside the chart SVG. */
+    const findNearestPoint = (e) => {
       const meta = chartMeta[chartId];
       const svg = container.querySelector(".svg-box svg");
-      if (!meta || !svg || !meta.points.length) {
-        hideChartTooltip();
-        return;
-      }
+      if (!meta || !svg || !meta.points.length) return null;
 
       const rect = svg.getBoundingClientRect();
       const px = e.clientX - rect.left;
@@ -942,13 +952,14 @@
 
       // Ignore pointer positions outside the SVG drawing area
       if (px < 0 || py < 0 || px > rect.width || py > rect.height) {
-        hideChartTooltip();
-        return;
+        return null;
       }
 
       let best = null;
       let bestDist = Infinity;
-      const maxHitRadius = e.pointerType === "touch" ? 56 : 42;
+      const isTouch = e.pointerType === "touch" ||
+        (!e.pointerType && window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+      const maxHitRadius = isTouch ? 56 : 42;
 
       for (const pt of meta.points) {
         const dist = Math.hypot(pt.x - px, pt.y - py);
@@ -958,10 +969,21 @@
         }
       }
 
-      if (!best || bestDist > maxHitRadius) {
+      if (!best || bestDist > maxHitRadius) return null;
+      return { meta, point: best, svg };
+    };
+
+    const handlePointer = (e) => {
+      const hit = findNearestPoint(e);
+      if (!hit) {
+        const svg = container.querySelector(".svg-box svg");
+        if (svg) svg.style.cursor = "crosshair";
         hideChartTooltip();
         return;
       }
+
+      // Show a pointer cursor when hovering directly over an interactive data point
+      hit.svg.style.cursor = "pointer";
 
       if (hoveredPoint && hoveredPoint.chartId !== chartId) {
         clearChartHighlight(hoveredPoint.chartId);
@@ -969,18 +991,23 @@
 
       hoveredPoint = {
         chartId,
-        metricKey: meta.metricKey,
-        orderId: best.orderId,
-        algoKey: best.algoKey
+        metricKey: hit.meta.metricKey,
+        orderId: hit.point.orderId,
+        algoKey: hit.point.algoKey
       };
 
-      applyChartHighlight(chartId, best);
-      renderTooltipContent(meta, best);
-      positionTooltipAtPoint(chartId, best);
+      applyChartHighlight(chartId, hit.point);
+      renderTooltipContent(hit.meta, hit.point);
+      positionTooltipAtPoint(chartId, hit.point);
     };
 
     container.addEventListener("pointermove", handlePointer);
     container.addEventListener("pointerdown", handlePointer);
+    container.addEventListener("click", (e) => {
+      const hit = findNearestPoint(e);
+      if (!hit) return;
+      jumpToOrderInTable(hit.point.algoKey, hit.point.orderId, hit.meta.metricKey);
+    });
     container.addEventListener("pointerleave", () => {
       if (hoveredPoint && hoveredPoint.chartId === chartId) hideChartTooltip();
     });
@@ -1087,6 +1114,66 @@
     chart.scrollLeft = wasAtRight ? chart.scrollWidth : prevScrollLeft;
   }
 
+  /** Clears any active jump-to-order highlight in the results table. */
+  function clearOrderHighlight() {
+    if (highlightTimer !== null) {
+      clearTimeout(highlightTimer);
+      highlightTimer = null;
+    }
+    highlightedOrder = null;
+    document.querySelectorAll("#ordersBody tr.row-highlight").forEach(tr => {
+      tr.classList.remove("row-highlight", "row-highlight-fcfs", "row-highlight-sjfNp", "row-highlight-sjfP");
+    });
+    document.querySelectorAll("#ordersBody td.cell-highlight").forEach(td => {
+      td.classList.remove("cell-highlight");
+    });
+  }
+
+  /** Switches the active algorithm tab button and re-renders the results table. */
+  function setActiveTab(algoKey) {
+    if (!ALGO_KEYS.includes(algoKey)) return;
+    state.activeTab = algoKey;
+    document.querySelectorAll(".tab-btn").forEach(b => {
+      b.classList.toggle("active", b.dataset.algo === algoKey);
+    });
+    renderTable();
+  }
+
+  /** Switches to the clicked algorithm's table tab, scrolls to the order row, and highlights it. */
+  function jumpToOrderInTable(algoKey, orderId, metricKey) {
+    try {
+      const engine = state.engines[algoKey];
+      if (!engine || !engine.orders.some(o => o.id === orderId)) return;
+
+      hideChartTooltip();
+      clearOrderHighlight();
+
+      highlightedOrder = {
+        algoKey,
+        orderId,
+        metricKey,
+        expiresAt: Date.now() + 2800
+      };
+
+      setActiveTab(algoKey);
+
+      // Locate the rendered row safely via dataset (handles "#" order IDs without selector escaping)
+      const row = Array.from(document.querySelectorAll("#ordersBody tr[data-order-id]"))
+        .find(tr => tr.dataset.orderId === orderId);
+      if (row) {
+        const target = row.querySelector("td.cell-highlight") || row;
+        target.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+      }
+
+      // Clear the highlight smoothly after 2.8 seconds
+      highlightTimer = setTimeout(() => {
+        clearOrderHighlight();
+      }, 2800);
+    } catch (err) {
+      console.error("Failed to jump to order in table:", err);
+    }
+  }
+
   /** Renders the order metrics table for the currently selected algorithm tab. */
   function renderTable() {
     const eng = state.engines[state.activeTab];
@@ -1096,16 +1183,30 @@
       body.innerHTML = '<tr><td colspan="7" class="table-empty">No orders yet. Place an order to get started.</td></tr>';
       return;
     }
-    body.innerHTML = sorted.map(o => `
-      <tr>
+
+    // Preserve active jump-to-order highlight across 40ms simulation ticks until it expires
+    const activeHl = highlightedOrder &&
+      highlightedOrder.algoKey === state.activeTab &&
+      Date.now() < highlightedOrder.expiresAt
+      ? highlightedOrder
+      : null;
+
+    body.innerHTML = sorted.map(o => {
+      const isRowHl = Boolean(activeHl && activeHl.orderId === o.id);
+      const rowCls = isRowHl ? ` class="row-highlight row-highlight-${state.activeTab}"` : "";
+      const wtCls = isRowHl && activeHl.metricKey === "waitingTime" ? ' class="cell-highlight"' : "";
+      const tatCls = isRowHl && activeHl.metricKey === "turnaroundTime" ? ' class="cell-highlight"' : "";
+      return `
+      <tr data-order-id="${escapeHtml(o.id)}"${rowCls}>
         <td>${escapeHtml(o.id)}</td>
         <td>${fmt(o.arrivalTime)}s</td>
         <td>${o.startTime !== null ? `${fmt(o.startTime)}s` : "—"}</td>
         <td>${o.finishTime !== null ? `${fmt(o.finishTime)}s` : "—"}</td>
-        <td>${o.waitingTime !== null ? `${fmt(o.waitingTime)}s` : "—"}</td>
-        <td>${o.turnaroundTime !== null ? `${fmt(o.turnaroundTime)}s` : "—"}</td>
+        <td${wtCls}>${o.waitingTime !== null ? `${fmt(o.waitingTime)}s` : "—"}</td>
+        <td${tatCls}>${o.turnaroundTime !== null ? `${fmt(o.turnaroundTime)}s` : "—"}</td>
         <td><span class="badge badge-${o.status}">${statusLabel[o.status]}</span></td>
-      </tr>`).join("");
+      </tr>`;
+    }).join("");
   }
 
   /** Master render pass updating every dashboard section. */
@@ -1159,10 +1260,10 @@
       // Algorithm table tab switching
       document.querySelectorAll(".tab-btn").forEach(btn => {
         btn.addEventListener("click", () => {
-          document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-          btn.classList.add("active");
-          state.activeTab = btn.dataset.algo;
-          renderTable();
+          if (highlightedOrder && highlightedOrder.algoKey !== btn.dataset.algo) {
+            clearOrderHighlight();
+          }
+          setActiveTab(btn.dataset.algo);
         });
       });
 
@@ -1183,7 +1284,7 @@
         render();
       });
 
-      // Interactive hover/tap tooltips for both comparison graphs
+      // Interactive hover/tap tooltips and click-to-jump for both comparison graphs
       bindChartTooltip("wtChart");
       bindChartTooltip("tatChart");
 
