@@ -88,11 +88,11 @@
   };
 
   /**
-   * Formats elapsed wall-clock milliseconds as MM:SS.cc using integer centiseconds
-   * to prevent a transient "00:60.00" frame before rolling over to "01:00.00".
+   * Formats elapsed milliseconds as MM:SS.cc using rounded integer centiseconds
+   * so it matches fmt() rounding without showing a transient "00:60.00" rollover.
    */
   function formatLiveTimer(ms) {
-    const totalCs = Math.floor(Math.max(0, ms) / 10);
+    const totalCs = Math.round(Math.max(0, ms) / 10);
     const mins = Math.floor(totalCs / 6000);
     const secs = Math.floor((totalCs % 6000) / 100);
     const cs = totalCs % 100;
@@ -264,6 +264,13 @@
       Object.values(state.engines).forEach(chooseNextOrder);
       if (allDone()) {
         state.status = "completed";
+        // Keep advancing simulation time and IDLE segments while the live timer is still running
+        const dtIdle = targetTime - state.time;
+        if (dtIdle > EPSILON) {
+          const startT = state.time;
+          Object.values(state.engines).forEach(e => advanceEngine(e, dtIdle, startT, targetTime));
+          state.time = targetTime;
+        }
         break;
       }
 
@@ -294,25 +301,37 @@
      Independent Live Wall-Clock Timer & Playback Controls
      ------------------------------------------------------------------------ */
 
-  /** Periodic 40ms tick; live timer continues until Pause or Reset even after orders finish. */
+  /** Advances both the live wall-clock timer and simulation clock (including IDLE gaps) to timestamp. */
+  function syncClock(timestamp) {
+    if (state.liveTimerState !== "running") return;
+    if (state.lastFrame === null) state.lastFrame = timestamp;
+    if (state.lastWallStamp === null) state.lastWallStamp = timestamp;
+
+    const wallDelta = Math.max(0, timestamp - state.lastWallStamp);
+    state.elapsedWallMs += wallDelta;
+    state.lastWallStamp = timestamp;
+
+    const elapsedSec = Math.max(0, (timestamp - state.lastFrame) / 1000);
+    state.lastFrame = timestamp;
+
+    advanceTo(state.time + elapsedSec * state.speed);
+  }
+
+  /** Periodic 40ms tick; live timer and IDLE bars continue until Pause or Reset even after orders finish. */
   function tick(timestamp) {
     try {
       if (state.liveTimerState !== "running") return;
-      if (state.lastFrame === null) state.lastFrame = timestamp;
-      if (state.lastWallStamp === null) state.lastWallStamp = timestamp;
+      const prevStatus = state.status;
+      syncClock(timestamp);
 
-      const wallDelta = Math.max(0, timestamp - state.lastWallStamp);
-      state.elapsedWallMs += wallDelta;
-      state.lastWallStamp = timestamp;
-
-      const elapsedSec = Math.max(0, (timestamp - state.lastFrame) / 1000);
-      state.lastFrame = timestamp;
-
-      if (state.status === "running") {
-        advanceTo(state.time + elapsedSec * state.speed);
+      // Run a full render on active runs or completion transitions; otherwise update clock and Gantt bars only
+      if (prevStatus !== "completed" || state.status !== "completed") {
         render();
       } else {
         renderStatus();
+        renderGantt("fcfs", "ganttFcfs", "axisFcfs");
+        renderGantt("sjfNp", "ganttSjfNp", "axisSjfNp");
+        renderGantt("sjfP", "ganttSjfP", "axisSjfP");
       }
     } catch (err) {
       console.error("Simulation tick error:", err);
@@ -361,6 +380,7 @@
 
   function pauseSimulation() {
     if (state.liveTimerState !== "running") return;
+    syncClock(performance.now());
     stopTimer();
     state.liveTimerState = "paused";
     if (state.status === "running") state.status = "paused";
@@ -431,12 +451,7 @@
       count: done.length
     };
   }
-
-  /* ------------------------------------------------------------------------
-     Rendering Functions
-     ------------------------------------------------------------------------ */
-
-  /** Renders simulation status pill, independent live clock, and control button states. */
+  /** Renders simulation status pill, synced simulation clock, and control button states. */
   function renderStatus() {
     const label = state.status[0].toUpperCase() + state.status.slice(1);
     $("simulationStatus").textContent = label;
@@ -446,8 +461,9 @@
     const timerPaused = state.liveTimerState === "paused";
     const waitingForFirstOrder = !state.orderRegistry.length;
 
-    $("clockValue").textContent = formatLiveTimer(state.elapsedWallMs);
-    $("timerStateTag").textContent = `LIVE TIMER (${state.liveTimerState.toUpperCase()})`;
+    // Drive primary timer from state.time so it matches processing, arrival/finish times, and Gantt axis at every speed
+    $("clockValue").textContent = formatLiveTimer(state.time * 1000);
+    $("timerStateTag").textContent = `SIMULATION TIMER (${state.liveTimerState.toUpperCase()})`;
     $("timerDot").className = `live-dot ${timerRunning ? "active" : ""}`;
     $("timerFootStatus").textContent =
       timerRunning && state.status === "completed" ? "Timer Running · Orders Done" :
@@ -457,14 +473,18 @@
       timerRunning ? "Execution Active" :
       timerPaused ? "Execution Paused" :
       "Execution Idle";
-    // Match the badge text to the selected #speedSelect option label
+    // Match speed badge to #speedSelect and show real wall-clock time whenever speed has diverged from 1×
     const speedSelect = $("speedSelect");
     const selectedOption = speedSelect && speedSelect.selectedIndex >= 0
       ? speedSelect.options[speedSelect.selectedIndex]
       : null;
-    $("timerSpeedBadge").textContent = selectedOption
+    const speedText = selectedOption
       ? selectedOption.textContent.trim()
       : `${state.speed}×`;
+    const showWallTime = state.speed !== 1 || Math.abs(state.elapsedWallMs - state.time * 1000) >= 50;
+    $("timerSpeedBadge").textContent = showWallTime
+      ? `${speedText} · Real ${formatLiveTimer(state.elapsedWallMs)}`
+      : speedText;
 
     $("startBtn").disabled = timerRunning || timerPaused;
     $("pauseBtn").disabled = !timerRunning;
@@ -1073,14 +1093,13 @@
     const sorted = [...eng.orders].sort((a, b) => a.arrivalTime - b.arrivalTime || a.sequence - b.sequence);
     const body = $("ordersBody");
     if (!sorted.length) {
-      body.innerHTML = '<tr><td colspan="8" class="table-empty">No orders yet. Place an order to get started.</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="table-empty">No orders yet. Place an order to get started.</td></tr>';
       return;
     }
     body.innerHTML = sorted.map(o => `
       <tr>
         <td>${escapeHtml(o.id)}</td>
         <td>${fmt(o.arrivalTime)}s</td>
-        <td>${fmt(o.preparationTime)}s</td>
         <td>${o.startTime !== null ? `${fmt(o.startTime)}s` : "—"}</td>
         <td>${o.finishTime !== null ? `${fmt(o.finishTime)}s` : "—"}</td>
         <td>${o.waitingTime !== null ? `${fmt(o.waitingTime)}s` : "—"}</td>
@@ -1117,14 +1136,15 @@
             input.focus();
             return;
           }
+          // Sync clock and active IDLE bars to the exact moment the order is placed
+          if (state.liveTimerState === "running") {
+            syncClock(performance.now());
+          }
           const id = addOrderToAll(burst, null, state.time);
           setMessage(`${id} placed across FCFS, SJF-NP, and SJF-P at t = ${fmt(state.time)}s.`, "success");
           input.value = "";
           if (state.liveTimerState === "running") {
-            if (state.status === "completed") {
-              state.status = "running";
-              state.lastFrame = performance.now();
-            }
+            if (state.status === "completed") state.status = "running";
             Object.values(state.engines).forEach(chooseNextOrder);
           } else if (state.liveTimerState === "paused" && state.status === "completed") {
             state.status = "paused";
@@ -1154,9 +1174,13 @@
       $("speedSelect").addEventListener("change", e => {
         const parsedSpeed = Number(e.target.value);
         if (Number.isFinite(parsedSpeed) && parsedSpeed > 0) {
+          // Commit elapsed time at the previous speed before applying the new multiplier
+          if (state.liveTimerState === "running") {
+            syncClock(performance.now());
+          }
           state.speed = parsedSpeed;
         }
-        renderStatus();
+        render();
       });
 
       // Interactive hover/tap tooltips for both comparison graphs
